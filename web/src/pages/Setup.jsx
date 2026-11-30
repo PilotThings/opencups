@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { VStack, HStack } from '@astryxdesign/core/Layout';
 import { Heading, Text } from '@astryxdesign/core/Text';
 import { Card } from '@astryxdesign/core/Card';
@@ -8,6 +8,10 @@ import { Banner } from '@astryxdesign/core/Banner';
 import { Divider } from '@astryxdesign/core/Divider';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
+import { FileInput } from '@astryxdesign/core/FileInput';
+import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
+import { Link } from '@astryxdesign/core/Link';
+import { TabList, Tab } from '@astryxdesign/core/TabList';
 import { Selector } from '@astryxdesign/core/Selector';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
@@ -123,6 +127,12 @@ function GeneralSection({ setup, onChanged }) {
   const [cupsUrl, setCupsUrl] = useState(setup.cupsPublicUrl);
   const [lnsUrl, setLnsUrl] = useState(setup.lnsUrl);
   const [lnsTrust, setLnsTrust] = useState(setup.lnsTrustPem);
+  const [trustInfo, setTrustInfo] = useState(setup.lnsTrust);
+  const [trustFile, setTrustFile] = useState(null);
+  const [trustError, setTrustError] = useState(null);
+  const [trustLoading, setTrustLoading] = useState(false);
+  const [trustOpen, setTrustOpen] = useState(false);
+  const [trustTab, setTrustTab] = useState('x509');
   const [requireCert, setRequireCert] = useState(setup.requireClientCert);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -131,8 +141,28 @@ function GeneralSection({ setup, onChanged }) {
     setCupsUrl(setup.cupsPublicUrl);
     setLnsUrl(setup.lnsUrl);
     setLnsTrust(setup.lnsTrustPem);
+    setTrustInfo(setup.lnsTrust);
+    setTrustFile(null);
+    setTrustError(null);
     setRequireCert(setup.requireClientCert);
   }, [setup]);
+
+  const pickTrust = async (file) => {
+    if (!file) return;
+    setTrustError(null);
+    setTrustLoading(true);
+    try {
+      const pem = await file.text();
+      const info = await api('/setup/certificate-info', { method: 'POST', body: { certPem: pem } });
+      setLnsTrust(pem);
+      setTrustInfo(info);
+      setTrustFile(file);
+    } catch (e) {
+      setTrustError(e.message || 'Could not read certificate');
+    } finally {
+      setTrustLoading(false);
+    }
+  };
 
   const save = async () => {
     setBusy(true);
@@ -151,7 +181,7 @@ function GeneralSection({ setup, onChanged }) {
     <Card>
       <VStack gap={5}>
         <VStack gap={1}>
-          <Heading level={2}>Endpoints</Heading>
+          <Heading level={2}>CUPS endpoints</Heading>
           <Text type="supporting">refer your gateway manufacturer how to use theses endoints</Text>
         </VStack>
         {error && <Banner status="error" title="Settings not saved" description={error} />}
@@ -161,15 +191,38 @@ function GeneralSection({ setup, onChanged }) {
           description={setup.chirpstack
             ? 'Enter the gateway-accessible Basics Station URL of your ChirpStack Gateway Bridge (ws:// or wss://). It may differ from the ChirpStack API server and cannot be discovered through that API.'
             : 'LNS (tc.uri) handed to every gateway, e.g. wss://eu1.cloud.thethings.network:8887'} placeholder="wss://lns.example.com:8887" />
-        <PemField label="Default LNS trust" value={lnsTrust} onChange={setLnsTrust} isOptional
-          description="CA certificate of the LNS (tc.trust) used for gateways without their own trust." placeholder="-----BEGIN CERTIFICATE-----" />
-        {setup.lnsTrust && <Text type="supporting">Current: {setup.lnsTrust.subject} · valid until {dateTime(setup.lnsTrust.notAfter)}</Text>}
+        <VStack gap={2}>
+          <Text type="label">Default LNS trust · Optional</Text>
+          <Text type="supporting">CA certificate of the LNS (tc.trust) used for gateways without their own trust.</Text>
+          {lnsTrust && trustInfo ? (
+            <HStack gap={3} vAlign="center" wrap="wrap">
+              <Link onClick={() => { setTrustTab('x509'); setTrustOpen(true); }}>{trustFile?.name || 'View certificate'}</Link>
+              <Button label="Remove" size="sm" variant="ghost" onClick={() => { setLnsTrust(''); setTrustInfo(null); setTrustFile(null); }} />
+            </HStack>
+          ) : (
+            <FileInput label="Upload default LNS trust certificate" value={null} onChange={pickTrust} accept=".pem,.crt,.cer,.trust,.txt" placeholder="Choose a certificate file" />
+          )}
+          {trustError && <Banner status="error" title="Certificate not selected" description={trustError} />}
+        </VStack>
         <CheckboxInput label="Require gateway client certificate" value={requireCert} onChange={setRequireCert}
           description="Gateways must authenticate with a CUPS client certificate signed by the CUPS CA. Turning this off identifies gateways by EUI only." />
         <HStack>
-          <Button label="Save settings" variant="primary" onClick={save} isLoading={busy} isDisabled={busy} />
+          <Button label="Save settings" variant="primary" onClick={save} isLoading={busy} isDisabled={busy || trustLoading} />
         </HStack>
       </VStack>
+      <Dialog isOpen={trustOpen} onOpenChange={setTrustOpen} width={640} maxHeight="90dvh">
+        <DialogHeader title="Default LNS trust" onOpenChange={setTrustOpen} />
+        <VStack gap={4} padding={5}>
+          <TabList value={trustTab} onChange={setTrustTab} role="tablist" aria-label="Certificate view">
+            <Tab value="x509" label="X509" /><Tab value="raw" label="Raw" />
+          </TabList>
+          {trustTab === 'x509' ? <CertDetails cert={trustInfo} /> : <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: '50vh', overflow: 'auto', margin: 0 }}>{lnsTrust}</pre>}
+          <HStack gap={2} hAlign="end">
+            <Button label="Copy" size="sm" onClick={() => navigator.clipboard.writeText(lnsTrust)} />
+            <Button label="Download" size="sm" onClick={() => downloadText('tc.trust', lnsTrust)} />
+          </HStack>
+        </VStack>
+      </Dialog>
     </Card>
   );
 }
@@ -251,78 +304,13 @@ function ChirpStackSection({ setup, onChanged }) {
   );
 }
 
-const NAV = [
-  { id: 'setup-ca', label: 'CUPS CA certificate' },
-  { id: 'setup-endpoints', label: 'Endpoints' },
-  { id: 'setup-chirpstack', label: 'ChirpStack' },
-];
-
-function SetupNav({ items }) {
-  const [active, setActive] = useState(items[0].id);
-  const locked = useRef(false);
-  const timer = useRef(null);
-  const visible = useRef(new Set());
-
-  const settle = () => {
-    locked.current = false;
-    const first = items.find((i) => visible.current.has(i.id));
-    if (first) setActive(first.id);
-  };
-  // Hold the clicked highlight until smooth scrolling has stopped.
-  const hold = (ms) => {
-    locked.current = true;
-    clearTimeout(timer.current);
-    timer.current = setTimeout(settle, ms);
-  };
-
-  useEffect(() => {
-    const els = items.map((i) => document.getElementById(i.id)).filter(Boolean);
-    if (!els.length || typeof IntersectionObserver === 'undefined') return undefined;
-    const vis = visible.current;
-    const obs = new IntersectionObserver((entries) => {
-      entries.forEach((e) => (e.isIntersecting ? vis.add(e.target.id) : vis.delete(e.target.id)));
-      if (locked.current) return;
-      const first = items.find((i) => vis.has(i.id));
-      if (first) setActive(first.id);
-    }, { rootMargin: '0px 0px -60% 0px' });
-    els.forEach((el) => obs.observe(el));
-    const onScroll = () => { if (locked.current) hold(150); };
-    document.addEventListener('scroll', onScroll, true);
-    return () => {
-      obs.disconnect();
-      document.removeEventListener('scroll', onScroll, true);
-      clearTimeout(timer.current);
-    };
-  }, [items]);
-
-  const go = (id) => {
-    setActive(id);
-    hold(600);
-    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  };
-
-  return (
-    <nav aria-label="Setup sections" style={{ position: 'sticky', top: 0, alignSelf: 'flex-start', width: 220, flexShrink: 0 }}>
-      <VStack gap={1}>
-        {items.map((i) => (
-          <div key={i.id}>
-            <Button label={i.label} size="sm" width="100%" variant={active === i.id ? 'primary' : 'ghost'} onClick={() => go(i.id)} />
-          </div>
-        ))}
-      </VStack>
-    </nav>
-  );
-}
-
 export default function Setup() {
   const { data, error, setData } = useApi('/setup');
   return (
-    <Page title="Setup" subtitle="CUPS server CA and the LNS gateways are pointed to" maxWidth={1160}>
+    <Page title="Setup" maxWidth={1160}>
       <ErrorBanner error={error} />
       {!data ? <Loading /> : (
-        <div style={{ display: 'flex', gap: 32, alignItems: 'flex-start' }}>
-          <SetupNav items={NAV} />
-          <div style={{ flex: 1, minWidth: 0 }}>
+        <div>
             <VStack gap={6}>
               <div id="setup-ca" style={SCROLL_MARGIN}><CaSection setup={data} onChanged={setData} /></div>
               <div id="setup-endpoints" style={SCROLL_MARGIN}><GeneralSection setup={data} onChanged={setData} /></div>
@@ -330,7 +318,6 @@ export default function Setup() {
               {/* lets the last section scroll up to the top of the screen */}
               <div aria-hidden style={{ height: '70vh' }} />
             </VStack>
-          </div>
         </div>
       )}
     </Page>

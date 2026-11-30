@@ -18,6 +18,7 @@ import Home from './pages/Home.jsx';
 import Gateways from './pages/Gateways.jsx';
 import GatewayDetail from './pages/GatewayDetail.jsx';
 import Setup from './pages/Setup.jsx';
+import SetupNav from './components/SetupNav.jsx';
 
 function Nav() {
   const { pathname } = useLocation();
@@ -29,6 +30,7 @@ function Nav() {
         <SideNavItem label="Home" href="/" icon={HomeIcon} selectedIcon={HomeSolid} isSelected={is('/')} />
         <SideNavItem label="Gateways" href="/gateways" icon={WifiIcon} selectedIcon={WifiSolid} isSelected={is('/gateways')} />
         <SideNavItem label="Setup" href="/setup" icon={Cog6ToothIcon} selectedIcon={CogSolid} isSelected={is('/setup')} />
+        {is('/setup') && <SetupNav />}
       </SideNavSection>
     </SideNav>
   );

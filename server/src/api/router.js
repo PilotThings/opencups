@@ -93,6 +93,10 @@ api.get('/requests', wrap(async (req, res) => {
 
 api.get('/setup', wrap(async (req, res) => res.json(await describeSetup())));
 
+api.post('/setup/certificate-info', wrap(async (req, res) => {
+  res.json(certInfo(req.body?.certPem));
+}));
+
 api.put('/setup', wrap(async (req, res) => {
   await updateGeneral(req.body || {});
   res.json(await describeSetup());
