@@ -9,18 +9,27 @@ import { Icon } from '@astryxdesign/core/Icon';
 import { CodeBlock } from '@astryxdesign/core/CodeBlock';
 import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
-import { ArrowPathIcon, ArrowDownTrayIcon } from '@heroicons/react/24/outline';
+import { ArrowPathIcon } from '@heroicons/react/24/outline';
 import { StopIcon } from '@heroicons/react/24/solid';
 import { useApi } from '../hooks.js';
-import { api, downloadText } from '../api.js';
-import { CertDetails, ErrorBanner, Loading, Page, StatTile } from '../components/common.jsx';
-import { dateTime } from '../format.js';
+import { ErrorBanner, Loading, Page, StatTile } from '../components/common.jsx';
 
 const COLORS = {
   valid: 'var(--color-data-categorical-blue, #0171E3)',
   invalid: 'var(--color-data-categorical-orange, #EB6E00)',
 };
 const tick = { fontSize: 'var(--font-size-sm, 12px)', fill: 'var(--color-text-secondary, #4E606F)' };
+function startedTime(iso) {
+  if (!iso) return '—';
+  const started = new Date(iso);
+  const minutes = Math.max(0, Math.floor((Date.now() - started.getTime()) / 60000));
+  const days = Math.floor(minutes / 1440);
+  const hours = Math.floor((minutes % 1440) / 60);
+  const remainingMinutes = minutes % 60;
+  const elapsed = [days && `${days}d`, hours && `${hours}h`, `${remainingMinutes}m`].filter(Boolean).join(' ');
+  return `${started.toLocaleString(undefined, { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })} (${elapsed} ago)`;
+}
+
 const shortDate = (d) => new Date(`${d}T00:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 
 function LegendItem({ color, label }) {
@@ -84,11 +93,6 @@ export default function Home() {
   const stats = useApi('/stats/requests?days=30', { interval: 60000 });
   const s = status.data;
 
-  const downloadCa = async () => {
-    const setup = await api('/setup');
-    downloadText('cups.trust', setup.ca.certPem);
-  };
-
   return (
     <Page
       title="Overview"
@@ -116,40 +120,39 @@ export default function Home() {
             <Card>
               <VStack gap={4}>
                 <HStack hAlign="between" vAlign="center">
-                  <Heading level={3}>CUPS server</Heading>
+                  <Heading level={3}>Status</Heading>
                   <Badge variant={s.cups.running ? 'success' : 'error'} label={s.cups.running ? 'Running' : 'Stopped'} />
                 </HStack>
-                {s.cups.error && <Text color="secondary">{s.cups.error}</Text>}
-                <VStack gap={2}>
-                  <Text type="label">URL for gateways (cups.uri)</Text>
-                  <CodeBlock code={s.cups.url} width="100%" />
-                </VStack>
                 <MetadataList label={{ width: 150 }}>
-                  <MetadataListItem label="Endpoint">{s.cups.endpoint}</MetadataListItem>
-                  <MetadataListItem label="Listening port">{s.cups.port}</MetadataListItem>
-                  <MetadataListItem label="Client auth">{s.cups.requireClientCert ? 'Client certificate required' : 'Optional'}</MetadataListItem>
-                  <MetadataListItem label="LNS URL">{s.lnsUrl || 'Not configured'}</MetadataListItem>
-                  <MetadataListItem label="Started">{dateTime(s.cups.startedAt)}</MetadataListItem>
+                  <MetadataListItem label="Started">{startedTime(s.cups.startedAt)}</MetadataListItem>
                 </MetadataList>
+                {s.cups.error && <Banner status="error" title="CUPS server error" description={s.cups.error} />}
+                {!s.lnsUrl && (
+                  <Banner status="warning" title="LNS URL not configured"
+                    description="Configure a default LNS URL in Setup, or specify one for each gateway."
+                    endContent={<Button label="Go to setup" href="/setup" size="sm" />} />
+                )}
+                {s.cups.running && !s.cups.error && s.lnsUrl && <Text color="secondary">No configuration issues detected.</Text>}
               </VStack>
             </Card>
 
             <Card>
               <VStack gap={4}>
                 <HStack hAlign="between" vAlign="center">
-                  <Heading level={3}>CA certificate</Heading>
-                  {s.ca && <Badge variant="neutral" label={s.ca.source === 'uploaded' ? 'Uploaded' : 'Self-signed'} />}
+                  <Heading level={3}>CUPS server</Heading>
                 </HStack>
-                {s.ca ? (
-                  <>
-                    <CertDetails cert={s.ca} />
-                    <HStack>
-                      <Button label="Download cups.trust" size="sm" icon={<Icon icon={ArrowDownTrayIcon} />} onClick={downloadCa} />
-                    </HStack>
-                  </>
-                ) : <Text color="secondary">Not configured</Text>}
+                <VStack gap={2}>
+                  <Text type="label">URL for gateways (cups.uri)</Text>
+                  <CodeBlock code={s.cups.url} width="100%" />
+                </VStack>
+                <MetadataList label={{ width: 150 }}>
+                  <MetadataListItem label="Endpoint">{s.cups.endpoint}</MetadataListItem>
+                  <MetadataListItem label="Client auth">{s.cups.requireClientCert ? 'Client certificate required' : 'Optional'}</MetadataListItem>
+                  <MetadataListItem label="LNS URL">{s.lnsUrl || 'Not configured'}</MetadataListItem>
+                </MetadataList>
               </VStack>
             </Card>
+
           </Grid>
 
           <ErrorBanner error={stats.error} />
