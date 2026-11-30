@@ -91,24 +91,29 @@ export function CertDetails({ cert, extra, showMissingSan = false }) {
 }
 
 /** PEM text field with an "upload file" shortcut that fills it. */
-export function PemField({ label, value, onChange, description, isOptional, placeholder = '-----BEGIN …-----' }) {
+export function PemField({ label, value, onChange, description, isOptional, placeholder = '-----BEGIN …-----', uploadOnly = false }) {
   const [file, setFile] = useState(null);
   const [fileError, setFileError] = useState(null);
   const pick = async (f) => {
     setFile(f);
     setFileError(null);
-    if (!f) return;
+    if (!f) { onChange(''); return; }
     try {
       const text = await f.text();
       if (!text.includes('-----BEGIN')) throw new Error('File does not contain PEM data');
       onChange(text);
     } catch (e) {
+      onChange('');
       setFileError(e.message);
     }
   };
   return (
     <VStack gap={2}>
-      <TextArea
+      {uploadOnly ? <>
+        <Text type="label">{label}{isOptional ? ' · Optional' : ''}</Text>
+        {description && <Text type="supporting">{description}</Text>}
+        {fileError && <Text type="supporting" color="danger">{fileError}</Text>}
+      </> : <TextArea
         label={label}
         description={description}
         isOptional={isOptional}
@@ -118,8 +123,8 @@ export function PemField({ label, value, onChange, description, isOptional, plac
         placeholder={placeholder}
         hasSpellCheck={false}
         status={fileError ? { type: 'error', message: fileError } : undefined}
-      />
-      <FileInput label={`Upload ${label.toLowerCase()} file`} isLabelHidden value={file} onChange={pick} accept=".pem,.crt,.cer,.key,.trust,.txt" placeholder="…or choose a PEM file" />
+      />}
+      <FileInput label={`Upload ${label.toLowerCase()} file`} isLabelHidden value={file} onChange={pick} accept=".pem,.crt,.cer,.key,.trust,.txt" placeholder={uploadOnly ? 'Choose a PEM file' : '…or choose a PEM file'} />
     </VStack>
   );
 }

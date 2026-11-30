@@ -5,8 +5,8 @@ import { Heading, Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
 import { Button } from '@astryxdesign/core/Button';
 import { Banner } from '@astryxdesign/core/Banner';
+import { Link } from '@astryxdesign/core/Link';
 import { Divider } from '@astryxdesign/core/Divider';
-import { CheckboxInput } from '@astryxdesign/core/CheckboxInput';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
 import { api } from '../api.js';
 import { Selector } from '@astryxdesign/core/Selector';
@@ -16,7 +16,7 @@ import { dateTime } from '../format.js';
 const empty = {
   eui: '', name: '', description: '', tcUri: '', cupsUri: '',
   tcAuth: 'certificate', tcTrustPem: '', tcCertPem: '', tcKeyPem: '', tcToken: '',
-  cupsMode: 'generate', cupsCertPem: '', cupsKeyPem: '', generateBootCert: true,
+  cupsMode: 'generate', cupsCertPem: '', cupsKeyPem: '',
 };
 
 /**
@@ -32,6 +32,8 @@ export function GatewayForm({ isOpen, onOpenChange, gateway, onSaved }) {
   const [cs, setCs] = useState(null);
   const [source, setSource] = useState('manual');
   const [selectedGateway, setSelectedGateway] = useState('');
+  const [lnsMode, setLnsMode] = useState('setup');
+  const [setupLnsUrl, setSetupLnsUrl] = useState('');
   const set = (k) => (v) => setF((s) => ({ ...s, [k]: v }));
 
   useEffect(() => {
@@ -39,6 +41,8 @@ export function GatewayForm({ isOpen, onOpenChange, gateway, onSaved }) {
     setError(null);
     setSource('manual');
     setSelectedGateway('');
+    setLnsMode(gateway && (gateway.tcUri || gateway.tcTrust) ? 'override' : 'setup');
+    setSetupLnsUrl('');
     setF(gateway ? {
       ...empty,
       eui: gateway.euiFormatted,
@@ -59,6 +63,7 @@ export function GatewayForm({ isOpen, onOpenChange, gateway, onSaved }) {
       try {
         const setup = await api('/setup');
         if (cancelled) return;
+        setSetupLnsUrl(setup.lnsUrl || '');
         if (!setup.chirpstack) {
           setCs({ configured: false, gateways: [], error: null });
           return;
@@ -86,9 +91,10 @@ export function GatewayForm({ isOpen, onOpenChange, gateway, onSaved }) {
   const submit = async () => {
     setSaving(true);
     setError(null);
-    const body = { name: f.name, description: f.description, tcUri: f.tcUri, cupsUri: f.cupsUri };
+    const body = { name: f.name, description: f.description, tcUri: lnsMode === 'override' ? f.tcUri : '', cupsUri: f.cupsUri };
     if (!isEdit) body.eui = f.eui;
-    if (f.tcTrustPem.trim()) body.tcTrustPem = f.tcTrustPem;
+    if (lnsMode === 'setup') body.tcTrustPem = '';
+    else if (f.tcTrustPem.trim()) body.tcTrustPem = f.tcTrustPem;
     if (f.tcAuth === 'chirpstack') {
       body.generateChirpStackCert = true;
     } else if (f.tcAuth === 'certificate') {
@@ -102,7 +108,6 @@ export function GatewayForm({ isOpen, onOpenChange, gateway, onSaved }) {
     }
     if (f.cupsMode === 'provide') Object.assign(body, { cupsCertPem: f.cupsCertPem, cupsKeyPem: f.cupsKeyPem });
     if (!isEdit && f.cupsMode === 'none') body.generateCupsCert = false;
-    if (!isEdit && f.generateBootCert) body.generateBootCert = true;
     try {
       const saved = isEdit
         ? await api(`/gateways/${gateway.eui}`, { method: 'PATCH', body })
@@ -118,12 +123,13 @@ export function GatewayForm({ isOpen, onOpenChange, gateway, onSaved }) {
 
   const keepHint = isEdit ? 'Leave empty to keep the current value.' : undefined;
   const chirpStackSelected = !isEdit && source === 'chirpstack' && Boolean(selectedGateway);
+  const chirpStackUnavailable = !isEdit && source === 'chirpstack' && Boolean(cs?.error);
 
   return (
-    <Dialog isOpen={isOpen} onOpenChange={onOpenChange} purpose="form" width={640} maxHeight="90dvh">
+    <Dialog isOpen={isOpen} onOpenChange={onOpenChange} purpose="form" width={640} maxHeight="90dvh" style={!isEdit ? { height: '90dvh' } : undefined}>
       <DialogHeader title={isEdit ? `Edit ${gateway.name || gateway.euiFormatted}` : 'Add gateway'} onOpenChange={onOpenChange} />
       <div style={{ flex: '1 1 auto', minHeight: 0, overflowY: 'auto' }}>
-      <VStack gap={5} padding={5}>
+      <VStack gap={5} padding={5} style={{ minHeight: '100%', boxSizing: 'border-box' }}>
         {error && <Banner status="error" title="Could not save gateway" description={error} />}
 
         <VStack gap={3}>
@@ -131,15 +137,20 @@ export function GatewayForm({ isOpen, onOpenChange, gateway, onSaved }) {
             <VStack gap={2}>
               <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
                 <Text type="label">Gateway source</Text>
-                <SegmentedControl aria-label="Gateway source" value={source} onChange={(value) => { setSource(value); setSelectedGateway(''); }}>
+                <SegmentedControl aria-label="Gateway source" value={source} onChange={(value) => {
+                  setSource(value);
+                  setSelectedGateway('');
+                  if (value === 'manual') setF((s) => ({ ...s, tcAuth: s.tcAuth === 'chirpstack' ? 'certificate' : s.tcAuth }));
+                }}>
                   <SegmentedControlItem value="manual" label="Manual" />
                   <SegmentedControlItem value="chirpstack" label="From ChirpStack" isDisabled={!cs?.configured} />
                 </SegmentedControl>
               </div>
               {!cs && <Text type="supporting">Checking ChirpStack integration…</Text>}
               {cs && !cs.configured && !cs.error && <Text type="supporting">Configure the ChirpStack integration in Setup to select a gateway from ChirpStack.</Text>}
-              {cs?.error && <Banner status="warning" title={cs.configured ? 'Could not load ChirpStack gateways' : 'Could not check ChirpStack integration'} description={cs.error} />}
-              {source === 'chirpstack' && <Selector label="ChirpStack gateway" value={selectedGateway} onChange={pickChirpStack}
+              {source === 'chirpstack' && cs?.error && <Banner status="warning" title={cs.configured ? 'Could not load ChirpStack gateways' : 'Could not check ChirpStack integration'} description={cs.error} />}
+              {(chirpStackUnavailable || (cs && !cs.configured)) && <Link href="/setup#setup-chirpstack">Go to ChirpStack settings</Link>}
+              {source === 'chirpstack' && !chirpStackUnavailable && <Selector label="ChirpStack gateway" value={selectedGateway} onChange={pickChirpStack}
                 isDisabled={!cs.gateways?.length}
                 description={cs.gateways === null ? 'Loading…' : cs.gateways.length
                   ? 'Select a gateway to fill in its read-only EUI, name, and description.'
@@ -149,24 +160,37 @@ export function GatewayForm({ isOpen, onOpenChange, gateway, onSaved }) {
                 }))]} />}
             </VStack>
           )}
+          {!chirpStackUnavailable && <>
           <TextInput label="Gateway EUI" value={f.eui} onChange={set('eui')} isDisabled={isEdit} isReadOnly={chirpStackSelected}
             description="EUI-64 (B8-27-EB-FF-FE-61-51-B5) or Station id6 (b827:ebff:fe61:51b5)" placeholder="B8-27-EB-FF-FE-61-51-B5" />
           <TextInput label="Name" value={f.name} onChange={set('name')} placeholder="Rooftop gateway" isReadOnly={chirpStackSelected} />
           <TextInput label="Description" value={f.description} onChange={set('description')} isOptional isReadOnly={chirpStackSelected} />
+          </>}
         </VStack>
 
+        {!chirpStackUnavailable && <>
         <Divider />
         <VStack gap={3}>
           <Heading level={4}>LNS connection</Heading>
-          <TextInput label="LNS URI override" value={f.tcUri} onChange={set('tcUri')} isOptional
-            description="Leave empty to use the LNS URL from Setup." placeholder="wss://lns.example.com:8887" />
-          <PemField label="LNS trust (CA certificate)" value={f.tcTrustPem} onChange={set('tcTrustPem')} isOptional
-            description={keepHint || 'Leave empty to use the default LNS trust from Setup.'} />
+          <VStack gap={2}>
+            <Text type="label">LNS settings</Text>
+            <SegmentedControl aria-label="LNS settings" value={lnsMode} onChange={setLnsMode}>
+              <SegmentedControlItem value="setup" label={setupLnsUrl ? `Use ${setupLnsUrl}` : 'Use Setup settings'} />
+              <SegmentedControlItem value="override" label="Override" />
+            </SegmentedControl>
+            {!setupLnsUrl && lnsMode === 'setup' && <Text type="supporting">No LNS URL is configured in Setup.</Text>}
+          </VStack>
+          {lnsMode === 'override' && <>
+            <TextInput label="LNS URI override" value={f.tcUri} onChange={set('tcUri')} isOptional
+              description="Leave empty to use the LNS URL from Setup." placeholder="wss://lns.example.com:8887" />
+            <PemField label="LNS trust (CA certificate)" value={f.tcTrustPem} onChange={set('tcTrustPem')} isOptional uploadOnly
+              description={keepHint || 'Leave empty to use the default LNS trust from Setup.'} />
+          </>}
           <VStack gap={2}>
             <Text type="label">LNS client authentication</Text>
             <SegmentedControl value={f.tcAuth} onChange={set('tcAuth')}>
               <SegmentedControlItem value="certificate" label="Client certificate" />
-              <SegmentedControlItem value="chirpstack" label="From ChirpStack" isDisabled={!cs?.configured} />
+              {(isEdit || source === 'chirpstack') && <SegmentedControlItem value="chirpstack" label="From ChirpStack" isDisabled={!cs?.configured} />}
               <SegmentedControlItem value="token" label="Auth token" />
               <SegmentedControlItem value="none" label="None" />
             </SegmentedControl>
@@ -174,8 +198,8 @@ export function GatewayForm({ isOpen, onOpenChange, gateway, onSaved }) {
           {f.tcAuth === 'chirpstack' && <Text type="supporting">ChirpStack will generate a client certificate and private key when you save. The gateway must exist in the configured tenant, and ChirpStack must have a gateway CA configured.</Text>}
           {f.tcAuth === 'certificate' && (
             <>
-              <PemField label="LNS client certificate" value={f.tcCertPem} onChange={set('tcCertPem')} description={keepHint} />
-              <PemField label="LNS client private key" value={f.tcKeyPem} onChange={set('tcKeyPem')} description={keepHint} placeholder="-----BEGIN EC PRIVATE KEY-----" />
+              <PemField label="LNS client certificate" value={f.tcCertPem} onChange={set('tcCertPem')} description={keepHint} uploadOnly />
+              <PemField label="LNS client private key" value={f.tcKeyPem} onChange={set('tcKeyPem')} description={keepHint} uploadOnly />
             </>
           )}
           {f.tcAuth === 'token' && (
@@ -201,16 +225,13 @@ export function GatewayForm({ isOpen, onOpenChange, gateway, onSaved }) {
               <PemField label="CUPS client private key" value={f.cupsKeyPem} onChange={set('cupsKeyPem')} placeholder="-----BEGIN EC PRIVATE KEY-----" />
             </>
           )}
-          {!isEdit && (
-            <CheckboxInput label="Also issue bootstrap credentials (cups-boot.*)" value={f.generateBootCert} onChange={set('generateBootCert')}
-              description="Long-lived fallback set baked into the gateway image; lets Station recover when its regular and backup credentials fail." />
-          )}
         </VStack>
+        </>}
 
-        <HStack hAlign="end" gap={2}>
+        <HStack hAlign="end" gap={2} style={{ marginTop: 'auto' }}>
           <Button label="Cancel" variant="ghost" onClick={() => onOpenChange(false)} />
-          <Button label={isEdit ? 'Save changes' : 'Add gateway'} variant="primary" onClick={submit} isLoading={saving}
-            isDisabled={saving || (!isEdit && (!f.eui.trim() || (source === 'chirpstack' && !selectedGateway)))} />
+          {!chirpStackUnavailable && <Button label={isEdit ? 'Save changes' : 'Add gateway'} variant="primary" onClick={submit} isLoading={saving}
+            isDisabled={saving || (!isEdit && (!f.eui.trim() || (source === 'chirpstack' && !selectedGateway)))} />}
         </HStack>
       </VStack>
       </div>

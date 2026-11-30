@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { VStack, HStack } from '@astryxdesign/core/Layout';
 import { Heading, Text } from '@astryxdesign/core/Text';
 import { Card } from '@astryxdesign/core/Card';
@@ -319,6 +320,13 @@ function ChirpStackSection({ setup, onChanged }) {
 
 export default function Setup() {
   const { data, error, setData } = useApi('/setup');
+  const { hash } = useLocation();
+  const loaded = Boolean(data);
+  useEffect(() => {
+    if (loaded && hash === '#setup-chirpstack') {
+      document.getElementById('setup-chirpstack')?.scrollIntoView({ block: 'start' });
+    }
+  }, [loaded, hash]);
   return (
     <Page title="Setup" maxWidth={1160}>
       <ErrorBanner error={error} />
