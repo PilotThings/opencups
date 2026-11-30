@@ -27,6 +27,7 @@ const SCROLL_MARGIN = { scrollMarginTop: 24 };
 function CaSection({ setup, onChanged }) {
   const toast = useToast();
   const [mode, setMode] = useState('self-signed');
+  const [caTab, setCaTab] = useState('x509');
   const [cn, setCn] = useState('OpenCUPS Root CA');
   const [org, setOrg] = useState('OpenCUPS');
   const [days, setDays] = useState('3650');
@@ -66,24 +67,29 @@ function CaSection({ setup, onChanged }) {
             <Heading level={2}>CUPS CA certificate</Heading>
           </VStack>
           {setup.ca && (
-            <HStack gap={2}>
-              <Badge variant="neutral" label={setup.ca.source === 'uploaded' ? 'Uploaded' : 'Self-signed'} />
-              <Button label="Download" size="sm" onClick={() => downloadText('cups.trust', setup.ca.certPem)} />
-            </HStack>
+            <Button label="Download" size="sm" onClick={() => downloadText('cups.trust', setup.ca.certPem)} />
           )}
         </HStack>
 
-        {setup.ca ? <CertDetails cert={setup.ca} /> : <Banner status="warning" title="No CA configured" description="The CUPS endpoint is stopped until a CA is configured." />}
+        {setup.ca && <HStack><Badge variant="neutral" label={setup.ca.source === 'uploaded' ? 'Uploaded' : 'Self-signed'} /></HStack>}
 
         {setup.serverCert && (
           <VStack gap={2}>
-            <Text type="label">CUPS server certificate (auto-issued)</Text>
             <MetadataList label={{ width: 140 }}>
               <MetadataListItem label="Hosts"><Mono>{setup.serverCert.hosts.join(', ')}</Mono></MetadataListItem>
               <MetadataListItem label="Issued">{dateTime(setup.serverCert.issuedAt)}</MetadataListItem>
             </MetadataList>
           </VStack>
         )}
+
+        {setup.ca ? (
+          <VStack gap={4}>
+            <TabList value={caTab} onChange={setCaTab} role="tablist" aria-label="CA certificate view">
+              <Tab value="x509" label="X509" /><Tab value="raw" label="Raw" />
+            </TabList>
+            {caTab === 'x509' ? <CertDetails cert={setup.ca} /> : <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: '50vh', overflow: 'auto', margin: 0 }}>{setup.ca.certPem}</pre>}
+          </VStack>
+        ) : <Banner status="warning" title="No CA configured" description="The CUPS endpoint is stopped until a CA is configured." />}
 
         <Divider />
         <VStack gap={4}>

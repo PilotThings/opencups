@@ -53,6 +53,12 @@ function ChartTooltip({ active, payload, label }) {
             <Text type="supporting">{p.name}: {p.value}</Text>
           </HStack>
         ))}
+        {payload[0]?.payload?.invalidReasons?.map(({ reason, count }) => (
+          <HStack key={reason} hAlign="between" gap={4}>
+            <Text type="supporting">{reason}</Text>
+            <Text type="supporting">{count}</Text>
+          </HStack>
+        ))}
       </VStack>
     </Card>
   );
@@ -112,8 +118,7 @@ export default function Home() {
               hint={s.counts.certsExpired ? `${s.counts.certsExpired} already expired` : 'Gateway CUPS and LNS certificates'}
               tone={s.counts.certsExpiringSoon ? { variant: 'warning', label: 'Action needed' } : undefined} />
             <StatTile label="Invalid CUPS requests (30 days)" value={s.counts.invalidRequests30d}
-              hint={`of ${s.counts.requests30d.toLocaleString()} requests`}
-              tone={s.counts.invalidRequests30d ? { variant: 'error', label: 'Check' } : undefined} />
+              hint={`of ${s.counts.requests30d.toLocaleString()} requests`} />
           </Grid>
 
           <Grid columns={{ minWidth: 380, repeat: 'fit' }} gap={4}>

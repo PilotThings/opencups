@@ -59,7 +59,16 @@ api.get('/stats/requests', wrap(async (req, res) => {
   const { rows } = await query(`
     SELECT to_char(d, 'YYYY-MM-DD') AS date,
            count(r.id) FILTER (WHERE r.valid)::int     AS valid,
-           count(r.id) FILTER (WHERE NOT r.valid)::int AS invalid
+           count(r.id) FILTER (WHERE NOT r.valid)::int AS invalid,
+           COALESCE((
+             SELECT json_agg(json_build_object('reason', reasons.reason, 'count', reasons.count) ORDER BY reasons.count DESC, reasons.reason)
+             FROM (
+               SELECT COALESCE(NULLIF(reason, ''), 'Unknown reason') AS reason, count(*)::int AS count
+               FROM cups_requests
+               WHERE NOT valid AND ts >= d AND ts < d + interval '1 day'
+               GROUP BY COALESCE(NULLIF(reason, ''), 'Unknown reason')
+             ) reasons
+           ), '[]'::json) AS "invalidReasons"
     FROM generate_series(current_date - ($1::int - 1), current_date, interval '1 day') AS d
     LEFT JOIN cups_requests r ON r.ts >= d AND r.ts < d + interval '1 day'
     GROUP BY d ORDER BY d`, [days]);
