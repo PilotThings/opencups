@@ -68,7 +68,7 @@ export function Mono({ children }) {
 }
 
 /** Summary of a certificate as returned by the API (certInfo). */
-export function CertDetails({ cert, extra }) {
+export function CertDetails({ cert, extra, showMissingSan = false }) {
   if (!cert) return <Text color="secondary">None</Text>;
   const exp = expiryBadge(cert.daysLeft);
   return (
@@ -83,7 +83,7 @@ export function CertDetails({ cert, extra }) {
         </HStack>
       </MetadataListItem>
       <MetadataListItem label="Key">{cert.keyType}</MetadataListItem>
-      {cert.subjectAltName && <MetadataListItem label="SAN"><Mono>{cert.subjectAltName}</Mono></MetadataListItem>}
+      {(cert.subjectAltName || showMissingSan) && <MetadataListItem label="SAN"><Mono>{cert.subjectAltName || 'None'}</Mono></MetadataListItem>}
       <MetadataListItem label="SHA-256"><Mono>{cert.fingerprint256}</Mono></MetadataListItem>
       {extra}
     </MetadataList>

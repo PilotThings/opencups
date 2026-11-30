@@ -15,12 +15,10 @@ import { TabList, Tab } from '@astryxdesign/core/TabList';
 import { Selector } from '@astryxdesign/core/Selector';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
 import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/SegmentedControl';
-import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList';
 import { useToast } from '@astryxdesign/core/Toast';
 import { useApi } from '../hooks.js';
 import { api, downloadText } from '../api.js';
-import { CertDetails, ErrorBanner, Loading, Mono, Page, PemField } from '../components/common.jsx';
-import { dateTime } from '../format.js';
+import { CertDetails, ErrorBanner, Loading, Page, PemField } from '../components/common.jsx';
 
 const SCROLL_MARGIN = { scrollMarginTop: 24 };
 
@@ -32,6 +30,7 @@ function CaSection({ setup, onChanged }) {
   const [org, setOrg] = useState('OpenCUPS');
   const [days, setDays] = useState('3650');
   const [keyType, setKeyType] = useState('ec-p256');
+  const [caSanHosts, setCaSanHosts] = useState('');
   const [certPem, setCertPem] = useState('');
   const [keyPem, setKeyPem] = useState('');
   const [error, setError] = useState(null);
@@ -44,10 +43,14 @@ function CaSection({ setup, onChanged }) {
     try {
       const next = mode === 'upload'
         ? await api('/setup/ca/upload', { method: 'POST', body: { certPem, keyPem } })
-        : await api('/setup/ca/self-signed', { method: 'POST', body: { commonName: cn, organization: org, validityDays: Number(days), keyType } });
+        : await api('/setup/ca/self-signed', { method: 'POST', body: { commonName: cn, organization: org, validityDays: Number(days), keyType, caSanHosts: caSanHosts.split(',').map((host) => host.trim()).filter(Boolean) } });
       onChanged(next);
       setCertPem('');
       setKeyPem('');
+      if (mode === 'self-signed' && caSanHosts.trim() && !next.ca?.subjectAltName) {
+        setError('The CA was replaced, but its certificate has no SAN. The server may need to be restarted to load the latest code.');
+        return;
+      }
       toast({ body: 'CUPS CA updated and server certificate re-issued' });
     } catch (e) {
       setError(e.message);
@@ -63,46 +66,38 @@ function CaSection({ setup, onChanged }) {
     <Card>
       <VStack gap={5}>
         <HStack hAlign="between" vAlign="center" wrap="wrap" gap={2}>
-          <VStack gap={1}>
+          <HStack gap={2} vAlign="center" wrap="wrap">
             <Heading level={2}>CUPS CA certificate</Heading>
-          </VStack>
+            {setup.ca && <Badge variant="neutral" label={setup.ca.source === 'uploaded' ? 'Uploaded' : 'Self-signed'} />}
+          </HStack>
           {setup.ca && (
             <Button label="Download" size="sm" onClick={() => downloadText('cups.trust', setup.ca.certPem)} />
           )}
         </HStack>
-
-        {setup.ca && <HStack><Badge variant="neutral" label={setup.ca.source === 'uploaded' ? 'Uploaded' : 'Self-signed'} /></HStack>}
-
-        {setup.serverCert && (
-          <VStack gap={2}>
-            <MetadataList label={{ width: 140 }}>
-              <MetadataListItem label="Hosts"><Mono>{setup.serverCert.hosts.join(', ')}</Mono></MetadataListItem>
-              <MetadataListItem label="Issued">{dateTime(setup.serverCert.issuedAt)}</MetadataListItem>
-            </MetadataList>
-          </VStack>
-        )}
 
         {setup.ca ? (
           <VStack gap={4}>
             <TabList value={caTab} onChange={setCaTab} role="tablist" aria-label="CA certificate view">
               <Tab value="x509" label="X509" /><Tab value="raw" label="Raw" />
             </TabList>
-            {caTab === 'x509' ? <CertDetails cert={setup.ca} /> : <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: '50vh', overflow: 'auto', margin: 0 }}>{setup.ca.certPem}</pre>}
+            {caTab === 'x509' ? <CertDetails cert={setup.ca} showMissingSan /> : <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: '50vh', overflow: 'auto', margin: 0 }}>{setup.ca.certPem}</pre>}
           </VStack>
         ) : <Banner status="warning" title="No CA configured" description="The CUPS endpoint is stopped until a CA is configured." />}
 
         <Divider />
         <VStack gap={4}>
           <Heading level={3}>{setup.ca ? 'Replace CA' : 'Configure CA'}</Heading>
+          {error && <Banner status="error" title="CA certificate" description={error} />}
           <SegmentedControl value={mode} onChange={setMode}>
             <SegmentedControlItem value="self-signed" label="Generate self-signed" />
             <SegmentedControlItem value="upload" label="Upload certificate + key" />
           </SegmentedControl>
-          {error && <Banner status="error" title="CA not changed" description={error} />}
           {mode === 'self-signed' ? (
             <VStack gap={3}>
               <TextInput label="Common name (CN)" value={cn} onChange={setCn} />
               <TextInput label="Organization" value={org} onChange={setOrg} isOptional />
+              <TextInput label="CA certificate SANs" value={caSanHosts} onChange={setCaSanHosts}
+                description="Enter comma-separated IP addresses or DNS names to include in the new CA certificate." placeholder="192.168.2.22, ca.example.com" />
               <HStack gap={3} wrap="wrap">
                 <TextInput label="Validity (days)" value={days} onChange={setDays} inputMode="numeric" width={180} />
                 <Selector label="Key type" value={keyType} onChange={setKeyType} width={220}
@@ -116,8 +111,8 @@ function CaSection({ setup, onChanged }) {
             </VStack>
           )}
           <HStack>
-            <Button label={mode === 'upload' ? 'Upload CA' : 'Generate CA'} variant="primary" onClick={submit} isLoading={busy}
-              isDisabled={busy || (mode === 'upload' && (!certPem.trim() || !keyPem.trim()))} />
+            <Button label={mode === 'upload' ? 'Upload CA' : 'Generate CA certificate + key'} variant="primary" onClick={submit} isLoading={busy}
+              isDisabled={busy || (mode === 'upload' ? (!certPem.trim() || !keyPem.trim()) : !caSanHosts.split(',').some((host) => host.trim()))} />
           </HStack>
         </VStack>
       </VStack>
@@ -125,6 +120,16 @@ function CaSection({ setup, onChanged }) {
         description="The CUPS server certificate is re-issued from the new CA. Gateways that only trust the current CA can no longer connect and must be re-bootstrapped with new cups.trust/cups.crt/cups.key files (renew their CUPS certificate first)."
         actionLabel="Replace CA" onAction={apply} isActionLoading={busy} />
     </Card>
+  );
+}
+
+function ServerCertificate({ setup }) {
+  return (
+    <VStack gap={3}>
+      <Heading level={3}>CUPS server certificate</Heading>
+      <Text type="supporting">Certificate presented to gateways by the CUPS server. Its DNS and IP SANs match the CA certificate.</Text>
+      {setup.serverCert && <CertDetails cert={setup.serverCert} showMissingSan />}
+    </VStack>
   );
 }
 
@@ -151,7 +156,7 @@ function GeneralSection({ setup, onChanged }) {
     setTrustFile(null);
     setTrustError(null);
     setRequireCert(setup.requireClientCert);
-  }, [setup]);
+  }, [setup.cupsPublicUrl, setup.lnsUrl, setup.lnsTrustPem, setup.requireClientCert]);
 
   const pickTrust = async (file) => {
     if (!file) return;
@@ -192,7 +197,9 @@ function GeneralSection({ setup, onChanged }) {
         </VStack>
         {error && <Banner status="error" title="Settings not saved" description={error} />}
         <TextInput label="CUPS public URL" value={cupsUrl} onChange={setCupsUrl} type="url"
-          description="URL gateways use to reach this CUPS server (cups.uri). Its host name goes into the server certificate." placeholder="https://cups.example.com:6040" />
+          description="URL gateways use to reach this CUPS server (cups.uri). Its host must match a SAN on the CA certificate." placeholder="https://cups.example.com:6040" />
+        <ServerCertificate setup={setup} />
+        <Divider />
         <TextInput label="LNS URL" value={lnsUrl} onChange={setLnsUrl} type="url"
           description={setup.chirpstack
             ? 'Enter the gateway-accessible Basics Station URL of your ChirpStack Gateway Bridge (ws:// or wss://). It may differ from the ChirpStack API server and cannot be discovered through that API.'

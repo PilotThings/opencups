@@ -38,7 +38,8 @@ npm --prefix web run dev -- --port 5180    # http://localhost:5180
 Then in the UI:
 
 1. **Setup**: generate a self-signed CUPS CA (or upload a CA cert + key), set the **CUPS public URL**
-   (the host name goes into the server certificate), the **LNS URL** and, optionally, the default LNS trust.
+   (its host must match a DNS or IP SAN on the CA certificate), the **LNS URL** and, optionally, the default LNS trust.
+   The server certificate uses the CA certificate's DNS and IP SANs.
    The CUPS endpoint starts as soon as a CA exists.
 2. **Gateways → Add gateway**: EUI, LNS credentials (client cert + key, or auth token), optional overrides.
    A CUPS client certificate (CN = EUI) and, optionally, bootstrap credentials are issued by the CA.

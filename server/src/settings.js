@@ -1,9 +1,10 @@
 // CUPS server configuration: CA, CUPS TLS server certificate, URLs.
 import { getSetting, setSetting, query } from './db.js';
 import { config } from './config.js';
-import { certInfo, createSelfSignedCa, issueCertificate, validateUploadedCa, parseCert, PkiError } from './pki.js';
+import { certInfo, certificateSanHosts, createSelfSignedCa, issueCertificate, validateUploadedCa, parseCert, PkiError } from './pki.js';
 import { EventEmitter } from 'node:events';
 import { ChirpStackError, listGateways as csListGateways, parseServer } from './chirpstack/client.js';
+import net from 'node:net';
 
 /** Emits 'tls-changed' whenever the CUPS server certificate or CA changes. */
 export const settingsEvents = new EventEmitter();
@@ -27,13 +28,16 @@ export async function getServerCert() {
   return getSetting('cups_server_cert'); // {certPem, keyPem, hosts} | null
 }
 
-function hostsFor(cupsPublicUrl) {
-  const hosts = ['localhost', '127.0.0.1', '::1'];
-  try {
-    const h = new URL(cupsPublicUrl).hostname.replace(/^\[|\]$/g, '');
-    if (h) hosts.unshift(h);
-  } catch { /* validated elsewhere */ }
-  return [...new Set(hosts)];
+export function validateSanHosts(value) {
+  if (!Array.isArray(value)) throw new PkiError('SANs must be a list of IP addresses or DNS names');
+  return [...new Set(value.map((host) => {
+    if (typeof host !== 'string') throw new PkiError('SANs must be IP addresses or DNS names');
+    const h = host.trim();
+    if (!net.isIP(h) && !(h.length <= 253 && /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i.test(h) && !/^[\d.]+$/.test(h))) {
+      throw new PkiError(`Invalid SAN: ${h}`);
+    }
+    return h;
+  }))];
 }
 
 /** (Re)issue the CUPS HTTPS server certificate from the current CA. */
@@ -41,11 +45,11 @@ async function issueServerCert() {
   const ca = await getCa();
   if (!ca) return null;
   const { cupsPublicUrl } = await getGeneral();
-  const hosts = hostsFor(cupsPublicUrl);
+  const hosts = certificateSanHosts(ca.certPem);
   const { certPem, keyPem } = await issueCertificate({
     caCertPem: ca.certPem,
     caKeyPem: ca.keyPem,
-    commonName: hosts[0],
+    commonName: hosts[0] || new URL(cupsPublicUrl).hostname.replace(/^\[|\]$/g, ''),
     purpose: 'server',
     hosts,
     validityDays: 825,
@@ -61,11 +65,10 @@ export async function ensureServerCert() {
   const ca = await getCa();
   if (!ca) return null;
   const cur = await getServerCert();
-  const { cupsPublicUrl } = await getGeneral();
   if (cur) {
     const c = parseCert(cur.certPem);
     const sameCa = c.checkIssued(parseCert(ca.certPem)) && c.verify(parseCert(ca.certPem).publicKey);
-    const sameHosts = JSON.stringify(cur.hosts) === JSON.stringify(hostsFor(cupsPublicUrl));
+    const sameHosts = JSON.stringify(cur.hosts) === JSON.stringify(certificateSanHosts(ca.certPem));
     const fresh = new Date(c.validTo).getTime() - Date.now() > 30 * 86_400_000;
     if (sameCa && sameHosts && fresh) return cur;
   }
@@ -80,6 +83,8 @@ export async function uploadCa({ certPem, keyPem }) {
 }
 
 export async function generateCa(opts) {
+  const caSanHosts = validateSanHosts(opts?.caSanHosts ?? []);
+  if (!caSanHosts.length) throw new PkiError('At least one CA certificate SAN is required');
   const validityDays = Number(opts?.validityDays) || 3650;
   if (validityDays < 30 || validityDays > 36500) throw new PkiError('validityDays must be between 30 and 36500');
   const keyType = opts?.keyType === 'rsa-2048' ? 'rsa-2048' : 'ec-p256';
@@ -88,6 +93,7 @@ export async function generateCa(opts) {
     organization: opts?.organization ?? 'OpenCUPS',
     validityDays,
     keyType,
+    hosts: caSanHosts,
   });
   await setSetting('ca', { certPem, keyPem, source: 'self-signed', createdAt: new Date().toISOString() });
   await issueServerCert();

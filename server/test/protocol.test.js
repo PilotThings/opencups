@@ -2,7 +2,31 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeEui } from '../src/cups/eui.js';
 import { buildCredential, crc32, encodeUpdateInfo, pemBlocks } from '../src/cups/protocol.js';
-import { createSelfSignedCa, issueCertificate, isIssuedBy, certInfo } from '../src/pki.js';
+import { createSelfSignedCa, issueCertificate, isIssuedBy, certInfo, certificateSanHosts } from '../src/pki.js';
+import { validateSanHosts } from '../src/settings.js';
+import { X509Certificate } from 'node:crypto';
+
+test('server SANs inherit CA IP and DNS identities', async () => {
+  const sans = validateSanHosts(['192.168.2.22', 'cups.example.com', '192.168.2.22']);
+  const ca = await createSelfSignedCa({ hosts: sans });
+  const hosts = certificateSanHosts(ca.certPem);
+  const server = await issueCertificate({ caCertPem: ca.certPem, caKeyPem: ca.keyPem, commonName: hosts[0], purpose: 'server', hosts });
+  const cert = new X509Certificate(server.certPem);
+  assert.deepEqual(hosts, sans);
+  assert.equal(cert.checkHost('localhost'), undefined);
+  assert.equal(cert.checkIP('127.0.0.1'), undefined);
+  assert.equal(cert.checkIP('192.168.2.22'), '192.168.2.22');
+  assert.equal(cert.checkHost('cups.example.com'), 'cups.example.com');
+  assert.throws(() => validateSanHosts(['192.168.2.999']), /Invalid SAN/);
+  assert.throws(() => validateSanHosts(['https://cups.example.com']), /Invalid SAN/);
+});
+
+test('generated CA certificate includes requested SAN identities', async () => {
+  const ca = await createSelfSignedCa({ hosts: validateSanHosts(['192.168.2.22', 'ca.example.com']) });
+  const cert = new X509Certificate(ca.certPem);
+  assert.equal(cert.checkIP('192.168.2.22'), '192.168.2.22');
+  assert.equal(cert.checkHost('ca.example.com'), 'ca.example.com');
+});
 
 test('normalizeEui accepts station id6 and EUI notations', () => {
   assert.equal(normalizeEui('b827:ebff:fe61:51b5'), 'B827EBFFFE6151B5');

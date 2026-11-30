@@ -76,6 +76,13 @@ export function parseCert(certPem) {
   }
 }
 
+/** DNS and IP identities in a certificate's SAN extension. */
+export function certificateSanHosts(certPem) {
+  const cert = new x509.X509Certificate(certPem);
+  const san = cert.getExtension(x509.SubjectAlternativeNameExtension);
+  return san ? san.names.items.filter((name) => name.type === 'dns' || name.type === 'ip').map((name) => name.value) : [];
+}
+
 /** JSON-friendly description of a certificate. */
 export function certInfo(certPem) {
   if (!certPem) return null;
@@ -119,7 +126,7 @@ export function validateUploadedCa(certPem, keyPem) {
   algorithmFor(keyObject(keyPem)); // supported key type?
 }
 
-export async function createSelfSignedCa({ commonName = 'OpenCUPS Root CA', organization = 'OpenCUPS', validityDays = 3650, keyType = 'ec-p256' } = {}) {
+export async function createSelfSignedCa({ commonName = 'OpenCUPS Root CA', organization = 'OpenCUPS', validityDays = 3650, keyType = 'ec-p256', hosts = [] } = {}) {
   const { key, keyPem } = generateKey(keyType);
   const keys = await toWebCrypto(key);
   const now = new Date();
@@ -135,6 +142,7 @@ export async function createSelfSignedCa({ commonName = 'OpenCUPS Root CA', orga
       new x509.BasicConstraintsExtension(true, undefined, true),
       new x509.KeyUsagesExtension(x509.KeyUsageFlags.keyCertSign | x509.KeyUsageFlags.cRLSign, true),
       await x509.SubjectKeyIdentifierExtension.create(keys.publicKey),
+      ...(hosts.length ? [new x509.SubjectAlternativeNameExtension(hosts.map((h) => ({ type: net.isIP(h) ? 'ip' : 'dns', value: h })))] : []),
     ],
   });
   return { certPem: cert.toString('pem') + '\n', keyPem };
