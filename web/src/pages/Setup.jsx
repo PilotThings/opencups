@@ -249,6 +249,7 @@ function ChirpStackSection({ setup, onChanged }) {
   const [tenantId, setTenantId] = useState(cs?.tenantId || '');
   const [apiKey, setApiKey] = useState('');
   const [error, setError] = useState(null);
+  const [connectionFailed, setConnectionFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
 
@@ -263,9 +264,11 @@ function ChirpStackSection({ setup, onChanged }) {
     setError(null);
     try {
       onChanged(await api('/setup/chirpstack', { method: 'PUT', body: { server, tls, tenantId, apiKey } }));
+      setConnectionFailed(false);
       setApiKey('');
       toast({ body: 'ChirpStack connected' });
     } catch (e) {
+      setConnectionFailed(true);
       setError(e.message);
     } finally {
       setBusy(false);
@@ -276,6 +279,7 @@ function ChirpStackSection({ setup, onChanged }) {
     setBusy(true);
     try {
       onChanged(await api('/setup/chirpstack', { method: 'DELETE' }));
+      setConnectionFailed(false);
       setApiKey('');
       toast({ body: 'ChirpStack integration removed' });
     } catch (e) {
@@ -294,7 +298,7 @@ function ChirpStackSection({ setup, onChanged }) {
             <Heading level={2}>ChirpStack integration</Heading>
             <Text type="supporting">Connects to the ChirpStack v4 gRPC API. When set, gateways can be picked from the tenant's ChirpStack gateway list when adding them.</Text>
           </VStack>
-          {cs && <Badge variant="neutral" label="Connected" />}
+          {(cs || connectionFailed) && <Badge variant="neutral" label={connectionFailed ? 'Not connected' : 'Connected'} />}
         </HStack>
         {error && <Banner status="error" title="ChirpStack not saved" description={error} />}
         <TextInput label="API server" value={server} onChange={setServer} placeholder="chirpstack.example.com:8080"
