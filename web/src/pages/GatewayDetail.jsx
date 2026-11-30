@@ -7,17 +7,21 @@ import { Grid } from '@astryxdesign/core/Grid';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
 import { Icon } from '@astryxdesign/core/Icon';
+import { InfoTip } from '@astryxdesign/core/InfoTip';
+import { Dialog, DialogHeader } from '@astryxdesign/core/Dialog';
+import { TabList, Tab } from '@astryxdesign/core/TabList';
+import { Link } from '@astryxdesign/core/Link';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
 import { Breadcrumbs, BreadcrumbItem } from '@astryxdesign/core/Breadcrumbs';
 import { MetadataList, MetadataListItem } from '@astryxdesign/core/MetadataList';
 import { Table, pixel, proportional } from '@astryxdesign/core/Table';
 import { useToast } from '@astryxdesign/core/Toast';
-import { ArrowDownTrayIcon, ArrowPathIcon, PencilSquareIcon, TrashIcon } from '@heroicons/react/24/outline';
+import { ArrowDownTrayIcon, ArrowPathIcon, ClipboardDocumentIcon, PencilSquareIcon, TrashIcon } from '@heroicons/react/24/outline';
 import { useApi } from '../hooks.js';
-import { api, downloadText } from '../api.js';
+import { api, downloadBlob, downloadText, makeZip } from '../api.js';
 import { CertDetails, ErrorBanner, Loading, Mono, Page } from '../components/common.jsx';
 import { GatewayForm } from '../components/GatewayForm.jsx';
-import { dateTime, hex32, relativeTime } from '../format.js';
+import { dateTime, expiryBadge, hex32, relativeTime } from '../format.js';
 
 const requestColumns = [
   { key: 'ts', header: 'Time', width: pixel(190), renderCell: (r) => dateTime(r.ts) },
@@ -35,6 +39,79 @@ const requestColumns = [
   { key: 'remoteAddr', header: 'From', width: pixel(160), renderCell: (r) => <Mono>{r.remoteAddr}</Mono> },
 ];
 
+function CredentialFile({ eui, filename, label, available, cert, isKey, info, endpoint = 'bootstrap' }) {
+  const [value, setValue] = useState(null);
+  const [loadError, setLoadError] = useState(null);
+  const [isOpen, setOpen] = useState(false);
+  const [tab, setTab] = useState('x509');
+  const toast = useToast();
+  const run = async (action) => {
+    try {
+      const files = await api(`/gateways/${eui}/${endpoint}`);
+      const content = files[filename];
+      if (typeof content !== 'string') throw new Error(`${label} is not available`);
+      if (action === 'show') setValue(content);
+      if (action === 'download') downloadText(filename, content);
+      if (action === 'copy') {
+        await navigator.clipboard.writeText(content);
+        toast({ body: `${label} copied to clipboard` });
+      }
+    } catch (e) {
+      if (action === 'show') setLoadError(e.message || 'Unable to load credential');
+      toast({ body: e.message || `Unable to access ${label}`, type: 'error' });
+    }
+  };
+  return <VStack gap={2}>
+    <HStack hAlign="between" vAlign="center" gap={2} wrap="wrap">
+      <HStack gap={2} vAlign="center" wrap="wrap">
+        {available ? <Link onClick={() => { setTab(isKey ? 'raw' : 'x509'); setOpen(true); if (isKey) { setLoadError(null); run('show'); } }}>{label}</Link> : <Text>{label}</Text>}
+        {info && <InfoTip label={`About ${label}`} content={info} />}
+        {available && !isKey && cert && <Badge {...expiryBadge(cert.daysLeft)} />}
+      </HStack>
+      {!available && <Text color="secondary">Not available</Text>}
+    </HStack>
+    <Dialog isOpen={isOpen} onOpenChange={(open) => { setOpen(open); if (!open) setValue(null); }} width={640} maxHeight="90dvh">
+      <DialogHeader title={label} onOpenChange={(open) => { setOpen(open); if (!open) setValue(null); }} />
+      <VStack gap={4} padding={5}>
+        {!isKey && <TabList value={tab} onChange={(next) => { setTab(next); if (next === 'raw' && value === null) { setLoadError(null); run('show'); } }} role="tablist" aria-label="Credential view">
+          <Tab value="x509" label="X509" /><Tab value="raw" label="Raw" />
+        </TabList>}
+        {tab === 'x509' ? <VStack gap={3}>
+          <CertDetails cert={cert} />
+        </VStack> : <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: '50vh', overflow: 'auto', margin: 0 }}>{loadError || value || 'Loading…'}</pre>}
+        <HStack gap={2} hAlign="end" wrap="wrap">
+          <Button label="Copy" size="sm" icon={<Icon icon={ClipboardDocumentIcon} />} onClick={() => run('copy')} />
+          <Button label="Download" size="sm" icon={<Icon icon={ArrowDownTrayIcon} />} onClick={() => run('download')} />
+        </HStack>
+      </VStack>
+    </Dialog>
+  </VStack>;
+}
+
+function ReportedCrc({ value, expected, loading, error }) {
+  const valid = (n) => Number.isInteger(n) && n >= 0 && n <= 0xffffffff;
+  const display = loading ? 'Loading…' : error ? 'Unavailable' : valid(value) ? hex32(value) : '—';
+  const comparable = !loading && !error && valid(value) && valid(expected);
+  return <HStack gap={2} vAlign="center" wrap="wrap">
+    <Mono>{display}</Mono>
+    {comparable && <Badge variant={value === expected ? 'success' : 'error'} label={value === expected ? 'Match' : 'Mismatch'} />}
+  </HStack>;
+}
+
+function CupsServerSection({ eui, prefix, available, cert, crc, action, children }) {
+  return <Card><VStack gap={4}>
+    <HStack hAlign="between" vAlign="center" gap={3} wrap="wrap">
+      {children || <span />}
+      {action}
+    </HStack>
+    {crc !== undefined && <Text>Credential CRC32: <Mono>{hex32(crc)}</Mono></Text>}
+    <Grid columns={{ minWidth: 170, repeat: 'fit' }} gap={4}>
+      <CredentialFile eui={eui} filename={`${prefix}.crt`} label="CUPS client certificate" available={available} cert={cert} />
+      <CredentialFile eui={eui} filename={`${prefix}.key`} label="CUPS private key" available={available} cert={cert} isKey />
+    </Grid>
+  </VStack></Card>;
+}
+
 export default function GatewayDetail() {
   const { eui } = useParams();
   const navigate = useNavigate();
@@ -45,6 +122,7 @@ export default function GatewayDetail() {
   const [isDeleting, setDeleting] = useState(false);
   const [isRenewing, setRenewing] = useState(false);
   const g = gw.data;
+  const lastRequest = reqs.data?.[0]?.request;
 
   const remove = async () => {
     try {
@@ -59,7 +137,7 @@ export default function GatewayDetail() {
   const renew = async () => {
     try {
       gw.setData(await api(`/gateways/${eui}/cups-cert/renew`, { method: 'POST' }));
-      toast({ body: 'New CUPS client certificate issued. Download the bootstrap files for the gateway.' });
+      toast({ body: 'New CUPS client certificate issued.' });
     } catch (e) {
       toast({ body: e.message, type: 'error' });
     } finally {
@@ -67,19 +145,14 @@ export default function GatewayDetail() {
     }
   };
 
-  const issueBoot = async () => {
-    try {
-      gw.setData(await api(`/gateways/${eui}/boot-cert`, { method: 'POST' }));
-      toast({ body: 'Bootstrap certificate issued. Bake the cups-boot.* files into the gateway image.' });
-    } catch (e) {
-      toast({ body: e.message, type: 'error' });
-    }
-  };
-
   const downloadBootstrap = async () => {
     try {
       const files = await api(`/gateways/${eui}/bootstrap`);
-      for (const [name, text] of Object.entries(files)) downloadText(name, text);
+      const group = (prefix) => Object.fromEntries(Object.entries(files).filter(([n]) => n.startsWith(prefix)));
+      for (const [zip, prefix] of [['cups', 'cups'], ['tc', 'tc']]) {
+        const set = group(prefix);
+        if (Object.keys(set).length) downloadBlob(`${zip}.zip`, makeZip(set));
+      }
     } catch (e) {
       toast({ body: e.message, type: 'error' });
     }
@@ -92,7 +165,7 @@ export default function GatewayDetail() {
   return (
     <Page
       title={g.name || g.euiFormatted}
-      subtitle={<Mono>{g.euiFormatted}</Mono>}
+      subtitle={<><Mono>{g.euiFormatted}</Mono><br />Station: {g.lastStation || '—'} · Model: {g.lastModel || '—'} · Package: {g.lastPackage || '—'}</>}
       breadcrumb={
         <Breadcrumbs>
           <BreadcrumbItem href="/gateways">Gateways</BreadcrumbItem>
@@ -102,7 +175,7 @@ export default function GatewayDetail() {
       actions={
         <>
           <Button label="Provisioning files" icon={<Icon icon={ArrowDownTrayIcon} />} onClick={downloadBootstrap}
-            tooltip="Download cups.{uri,trust,crt,key} (and cups-boot.* if issued) for the Station home directory" />
+            tooltip="Download cups.zip (cups.*, cups-boot.*) and tc.zip (tc.*) for the Station home directory" />
           <Button label="Edit" icon={<Icon icon={PencilSquareIcon} />} onClick={() => setEditing(true)} />
           <Button label="Remove" variant="destructive" icon={<Icon icon={TrashIcon} />} onClick={() => setDeleting(true)} />
         </>
@@ -120,9 +193,8 @@ export default function GatewayDetail() {
               <MetadataListItem label="When">{g.lastSeenAt ? `${relativeTime(g.lastSeenAt)} (${dateTime(g.lastSeenAt)})` : 'Never'}</MetadataListItem>
               <MetadataListItem label="Result">{g.lastReason || '—'}</MetadataListItem>
               <MetadataListItem label="From"><Mono>{g.lastRemoteAddr || '—'}</Mono></MetadataListItem>
-              <MetadataListItem label="Station package">{g.lastPackage || '—'}</MetadataListItem>
-              <MetadataListItem label="Model">{g.lastModel || '—'}</MetadataListItem>
-              <MetadataListItem label="Station">{g.lastStation || '—'}</MetadataListItem>
+              <MetadataListItem label="CUPS credential CRC32"><ReportedCrc value={lastRequest?.cupsCredCrc} expected={g.effective.cupsCredCrc} loading={reqs.loading} error={reqs.error} /></MetadataListItem>
+              <MetadataListItem label="LNS credential CRC32"><ReportedCrc value={lastRequest?.tcCredCrc} expected={g.effective.configuredTcCredCrc} loading={reqs.loading} error={reqs.error} /></MetadataListItem>
             </MetadataList>
           </VStack>
         </Card>
@@ -133,61 +205,31 @@ export default function GatewayDetail() {
             <MetadataList label={{ width: 150 }}>
               <MetadataListItem label="CUPS URI">{g.effective.cupsUri}{g.cupsUri ? ' (override)' : ''}</MetadataListItem>
               <MetadataListItem label="LNS URI">{g.effective.tcUri || 'Not configured'}{g.tcUri ? ' (override)' : ''}</MetadataListItem>
-              <MetadataListItem label="LNS auth">{{ certificate: 'Client certificate', token: 'Auth token', none: 'None (server auth only)' }[g.tcAuth]}</MetadataListItem>
-              <MetadataListItem label="LNS trust from">{{ gateway: 'This gateway', setup: 'Setup default', none: 'None' }[g.effective.tcTrustSource]}</MetadataListItem>
-              <MetadataListItem label="CUPS cred CRC"><Mono>{hex32(g.effective.cupsCredCrc)}</Mono></MetadataListItem>
-              <MetadataListItem label="LNS cred CRC"><Mono>{hex32(g.effective.tcCredCrc)}</Mono></MetadataListItem>
               {g.description && <MetadataListItem label="Description">{g.description}</MetadataListItem>}
-              <MetadataListItem label="Created">{dateTime(g.createdAt)}</MetadataListItem>
             </MetadataList>
-          </VStack>
-        </Card>
-
-        <Card>
-          <VStack gap={4}>
-            <HStack hAlign="between" vAlign="center" wrap="wrap" gap={2}>
-              <Heading level={3}>CUPS client certificate</Heading>
-              <HStack gap={2} vAlign="center">
-                {g.cupsCert && <Badge variant="neutral" label={g.cupsCert.generated ? 'Issued by CUPS CA' : 'Provided'} />}
-                <Button label="Renew" size="sm" icon={<Icon icon={ArrowPathIcon} />} onClick={() => setRenewing(true)} />
-              </HStack>
-            </HStack>
-            {g.cupsCertRotationPending && (
-              <Text type="supporting">Rotation pending: the previous certificate stays accepted until the gateway connects with this one.</Text>
-            )}
-            <CertDetails cert={g.cupsCert} />
-          </VStack>
-        </Card>
-
-        <Card>
-          <VStack gap={4}>
-            <HStack hAlign="between" vAlign="center" wrap="wrap" gap={2}>
-              <VStack gap={1}>
-                <Heading level={3}>Bootstrap credentials</Heading>
-                <Text type="supporting">Station cups-boot.* — immutable on the device, used when regular and backup credentials fail. Always accepted.</Text>
-              </VStack>
-              <Button label={g.bootCert ? 'Re-issue' : 'Issue'} size="sm" icon={<Icon icon={ArrowPathIcon} />} onClick={issueBoot} />
-            </HStack>
-            {g.bootCert
-              ? <CertDetails cert={g.bootCert} />
-              : <Text color="secondary">None. Without bootstrap credentials, a gateway whose regular and backup credentials both fail needs manual re-provisioning.</Text>}
-          </VStack>
-        </Card>
-
-        <Card>
-          <VStack gap={4}>
-            <Heading level={3}>LNS credentials</Heading>
-            <VStack gap={2}>
-              <Text type="label">Client certificate</Text>
-              {g.tcCert ? <CertDetails cert={g.tcCert} /> : <Text color="secondary">{g.hasTcToken ? 'Uses an auth token instead' : 'None'}</Text>}
-            </VStack>
-            <VStack gap={2}>
-              <Text type="label">Trust (LNS CA)</Text>
-              {g.tcTrust ? <CertDetails cert={g.tcTrust} /> : <Text color="secondary">{g.effective.tcTrustSource === 'setup' ? 'Default LNS trust from Setup' : 'None'}</Text>}
+            <VStack gap={3}>
+              <Heading level={4}>LNS credentials</Heading>
+              <Text>Credential CRC32: <Mono>{hex32(g.effective.configuredTcCredCrc)}</Mono></Text>
+              <Grid columns={{ minWidth: 150, repeat: 'fit' }} gap={4}>
+                <CredentialFile eui={eui} endpoint="lns-credentials" filename="tc.trust" label="Trust CA" available={Boolean(g.effective.tcTrust)} cert={g.effective.tcTrust} />
+                <CredentialFile eui={eui} endpoint="lns-credentials" filename="tc.crt" label="Client Certificate" available={Boolean(g.tcCert)} cert={g.tcCert} info="Issued by the LNS or a trusted certificate authority, this certificate identifies the gateway during mTLS." />
+                <CredentialFile eui={eui} endpoint="lns-credentials" filename="tc.key" label={g.hasTcToken && !g.tcCert ? 'Auth Token' : 'Private Key'} available={Boolean(g.tcCert || g.hasTcToken)} cert={g.tcCert} isKey info={g.hasTcToken && !g.tcCert ? 'This token authenticates the gateway to the LNS.' : 'Paired with the client certificate, this private key is used by the gateway to prove its identity during mTLS.'} />
+              </Grid>
             </VStack>
           </VStack>
         </Card>
+
       </Grid>
+
+      <VStack gap={4}>
+        <Heading level={2}>Gateway's CUPS mTLS client credentials</Heading>
+        <Grid columns={{ minWidth: 380, repeat: 'fit' }} gap={4}>
+          <CupsServerSection key={`primary-${g.cupsCert?.fingerprint256}`} eui={eui} prefix="cups" available={Boolean(g.cupsCert)} cert={g.cupsCert} crc={g.effective.cupsCredCrc ?? null}
+            action={<Button label="Renew" size="sm" icon={<Icon icon={ArrowPathIcon} />} onClick={() => setRenewing(true)} />}>
+            {g.cupsCertRotationPending && <Text type="supporting" style={{ color: '#f87171' }}>Rotation pending: the previous certificate stays accepted until the gateway connects with this one.</Text>}
+          </CupsServerSection>
+        </Grid>
+      </VStack>
 
       <Card padding={0}>
         <VStack gap={0}>

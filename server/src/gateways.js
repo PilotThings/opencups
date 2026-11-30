@@ -253,6 +253,8 @@ export async function getGateway(euiParam) {
       tcUri: target.tcUri,
       cupsCredCrc: target.cupsCred ? crc32(target.cupsCred) : null,
       tcCredCrc: target.tcCred ? crc32(target.tcCred) : null,
+      configuredTcCredCrc: target.configuredTcCred ? crc32(target.configuredTcCred) : null,
+      tcTrust: target.tcTrustPem ? certInfo(target.tcTrustPem) : null,
       tcTrustSource: row.tc_trust_pem ? 'gateway' : target.tcTrustFromSetup ? 'setup' : 'none',
     },
   };
@@ -263,14 +265,30 @@ export async function targetState(row) {
   const [general, ca] = await Promise.all([getGeneral(), getCa()]);
   const tcTrustPem = row.tc_trust_pem || general.lnsTrustPem || null;
   const tcUri = row.tc_uri || general.lnsUrl || null;
+  const configuredTcCred = tcTrustPem || row.tc_cert_pem || row.tc_key_pem || row.tc_token
+    ? buildCredential({ trustPem: tcTrustPem, certPem: row.tc_cert_pem, keyPem: row.tc_key_pem, token: row.tc_token }) : null;
   return {
     cupsUri: row.cups_uri || general.cupsPublicUrl,
     tcUri,
+    tcTrustPem,
+    configuredTcCred,
     cupsCred: ca ? buildCredential({ trustPem: ca.certPem, certPem: row.cups_cert_pem, keyPem: row.cups_key_pem }) : null,
     // Only push LNS credentials once there is an LNS to talk to.
-    tcCred: tcUri ? buildCredential({ trustPem: tcTrustPem, certPem: row.tc_cert_pem, keyPem: row.tc_key_pem, token: row.tc_token }) : null,
+    tcCred: tcUri ? (configuredTcCred || buildCredential({})) : null,
     tcTrustFromSetup: !row.tc_trust_pem && Boolean(general.lnsTrustPem),
   };
+}
+
+/** Configured LNS credential files, even before an LNS URI is configured. */
+export async function lnsCredentialFiles(euiParam) {
+  const row = await getGatewayRow(eui(euiParam));
+  const general = await getGeneral();
+  const files = {};
+  const trust = row.tc_trust_pem || general.lnsTrustPem;
+  if (trust) files['tc.trust'] = trust;
+  if (row.tc_cert_pem) files['tc.crt'] = row.tc_cert_pem;
+  if (row.tc_key_pem || row.tc_token) files['tc.key'] = row.tc_key_pem || row.tc_token;
+  return files;
 }
 
 /** Files to put in the Station home dir for first contact with this CUPS server. */
@@ -287,6 +305,19 @@ export async function bootstrapFiles(euiParam) {
   // Immutable fallback set, to be baked into the system image (Station never modifies it).
   if (row.cups_boot_cert_pem && row.cups_boot_key_pem) {
     Object.assign(files, { 'cups-boot.uri': uri, 'cups-boot.trust': ca.certPem, 'cups-boot.crt': row.cups_boot_cert_pem, 'cups-boot.key': row.cups_boot_key_pem });
+  }
+  // LNS (tc.*) set. With a client cert, tc.key is its private key; otherwise tc.key holds the auth token.
+  const tcUri = row.tc_uri || general.lnsUrl;
+  if (tcUri) {
+    files['tc.uri'] = tcUri + '\n';
+    const tcTrust = row.tc_trust_pem || general.lnsTrustPem;
+    if (tcTrust) files['tc.trust'] = tcTrust;
+    if (row.tc_cert_pem) {
+      files['tc.crt'] = row.tc_cert_pem;
+      files['tc.key'] = row.tc_key_pem;
+    } else if (row.tc_token) {
+      files['tc.key'] = row.tc_token;
+    }
   }
   return files;
 }

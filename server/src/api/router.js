@@ -140,6 +140,7 @@ api.delete('/gateways/:eui', wrap(async (req, res) => {
 api.post('/gateways/:eui/cups-cert/renew', wrap(async (req, res) => res.json(await gateways.renewCupsCert(req.params.eui))));
 api.post('/gateways/:eui/boot-cert', wrap(async (req, res) => res.json(await gateways.issueBootCert(req.params.eui))));
 api.get('/gateways/:eui/bootstrap', wrap(async (req, res) => res.json(await gateways.bootstrapFiles(req.params.eui))));
+api.get('/gateways/:eui/lns-credentials', wrap(async (req, res) => res.json(await gateways.lnsCredentialFiles(req.params.eui))));
 
 // ---- errors ---------------------------------------------------------------
 

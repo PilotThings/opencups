@@ -107,6 +107,7 @@ All under `/api`. If `ADMIN_TOKEN` is set, send `Authorization: Bearer <token>`.
 | POST | `/gateways/:eui/cups-cert/renew` | Issue a new CUPS client certificate (rotated over CUPS) |
 | POST | `/gateways/:eui/boot-cert` | Issue (or re-issue) bootstrap credentials |
 | GET | `/gateways/:eui/bootstrap` | Provisioning files `cups.*` / `cups-boot.*` (**includes private keys**) |
+| GET | `/gateways/:eui/lns-credentials` | Configured `tc.trust`, `tc.crt`, and `tc.key` (**includes private key or token**) |
 
 `:eui` accepts `B8-27-EB-FF-FE-61-51-B5`, `b827ebfffe6151b5` or id6 `b827:ebff:fe61:51b5`.
 
